@@ -71,16 +71,16 @@ services:
     image: postgres:13
     container_name: postgres
     environment:
-      POSTGRES_USER: airflow
-      POSTGRES_PASSWORD: airflow
-      POSTGRES_DB: airflow
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     volumes:
       - postgres-db-volume:/var/lib/postgresql/data
       - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
     ports:
       - "5434:5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "airflow"]
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
       interval: 5s
       retries: 5
 
@@ -108,8 +108,8 @@ services:
       <<: *airflow-common-env
       _AIRFLOW_DB_UPGRADE: 'true'
       _AIRFLOW_WWW_USER_CREATE: 'true'
-      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-admin}
-      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-admin}
+      _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-${AIRFLOW_USER}}
+      _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-${AIRFLOW_PASSWORD}}
     user: "0:0"
 
   spark-master:
@@ -123,6 +123,17 @@ services:
       - SPARK_SSL_ENABLED=no
       - SPARK_MASTER_OPTS=-Dspark.master.rest.enabled=true
       - GOOGLE_APPLICATION_CREDENTIALS=/opt/bitnami/spark/work/gcp_key.json
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - KAFKA_HOST=${KAFKA_HOST}
+      - KAFKA_PORT=${KAFKA_PORT}
+      - KAFKA_TOPIC=${KAFKA_TOPIC}
+      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
+      - GCP_DATASET_ID=${GCP_DATASET_ID}
+      - GCP_TEMP_BUCKET=${GCP_TEMP_BUCKET}
     ports:
       - "8081:8080"
       - "7077:7077"
@@ -145,6 +156,17 @@ services:
       - SPARK_SSL_ENABLED=no
       - SPARK_WORKER_OPTS=-Dspark.worker.cleanup.enabled=true -Dspark.worker.cleanup.interval=1800 -Dspark.worker.cleanup.appDataTtl=3600
       - GOOGLE_APPLICATION_CREDENTIALS=/opt/bitnami/spark/work/gcp_key.json
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_HOST=${DB_HOST}
+      - DB_PORT=${DB_PORT}
+      - KAFKA_HOST=${KAFKA_HOST}
+      - KAFKA_PORT=${KAFKA_PORT}
+      - KAFKA_TOPIC=${KAFKA_TOPIC}
+      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
+      - GCP_DATASET_ID=${GCP_DATASET_ID}
+      - GCP_TEMP_BUCKET=${GCP_TEMP_BUCKET}
     depends_on:
       - spark-master
     volumes:

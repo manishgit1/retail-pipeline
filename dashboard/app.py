@@ -4,6 +4,7 @@ import psycopg2
 import time
 import plotly.express as px
 from datetime import datetime
+import os
 
 # Database Connection
 def get_db_connection():
@@ -17,13 +18,13 @@ def get_db_connection():
     return conn
 
 st.set_page_config(
-    page_title="Real-Time Retail Dashboard",
-    page_icon="🛒",
+    page_title="Strategic Retail Analytics",
+    page_icon="📈",
     layout="wide"
 )
 
-st.title("🛒 Real-Time Retail Sales Dashboard")
-st.markdown("Monitor transaction data flowing through Kafka -> Spark -> Postgres")
+st.title("📈 Strategic Retail Analytics Dashboard")
+st.markdown("Real-time insights for executive decision making.")
 
 # Auto-refresh
 placeholder = st.empty()
@@ -32,76 +33,101 @@ while True:
     try:
         conn = get_db_connection()
         
-        # Query 1: Total Sales by Category (Aggregated View)
-        query_agg = """
-            SELECT category, SUM(total_sales) as sales, SUM(transaction_count) as transactions 
-            FROM sales_dashboard 
-            GROUP BY category
-            ORDER BY sales DESC
-        """
-        df_agg = pd.read_sql(query_agg, conn)
+        # 1. KPI Metrics
+        # Total Revenue Trend (Today)
+        df_daily = pd.read_sql("SELECT total_revenue FROM view_daily_revenue LIMIT 1", conn)
+        total_revenue_today = df_daily['total_revenue'].iloc[0] if not df_daily.empty else 0.0
         
-        # Query 2: Recent Trend (Time Series)
-        query_trend = """
-            SELECT window_start, category, total_sales 
-            FROM sales_dashboard 
-            WHERE window_start >= NOW() - INTERVAL '1 hour'
-            ORDER BY window_start ASC
-        """
-        df_trend = pd.read_sql(query_trend, conn)
+        # 2. Top Products
+        df_products = pd.read_sql("SELECT * FROM view_top_products LIMIT 5", conn)
+        
+        # 3. Best Stores
+        df_stores = pd.read_sql("SELECT * FROM view_top_stores LIMIT 5", conn)
+        
+        # 4. Peak Hours
+        df_peak = pd.read_sql("SELECT * FROM view_peak_hours", conn)
+        
+        # 5. Recent Sales for Trend Line
+        df_recent = pd.read_sql("SELECT * FROM view_recent_sales", conn)
         
         conn.close()
         
         with placeholder.container():
             # Metrics Row
-            total_revenue = df_agg['sales'].sum()
-            total_txns = df_agg['transactions'].sum()
-            
             kpi1, kpi2, kpi3 = st.columns(3)
             kpi1.metric(
-                label="Total Revenue",
-                value=f"${total_revenue:,.2f}",
-                delta=f"+{df_trend['total_sales'].sum():,.2f} (Last Hour)" if not df_trend.empty else "0"
+                label="Total Revenue (All Time)",
+                value=f"${total_revenue_today:,.2f}"
             )
             kpi2.metric(
-                label="Total Transactions",
-                value=f"{total_txns:,}"
+                label="Top Product",
+                value=df_products.iloc[0]['product_name'] if not df_products.empty else "N/A"
             )
             kpi3.metric(
-                label="Active Categories",
-                value=len(df_agg)
+                label="Top Store",
+                value=df_stores.iloc[0]['store_name'] if not df_stores.empty else "N/A"
             )
             
-            # Charts Row
+            # Row 1: Products & Stores
             c1, c2 = st.columns(2)
             
             with c1:
-                st.subheader("Sales by Category")
-                fig_bar = px.bar(
-                    df_agg, x='category', y='sales', 
-                    color='category', 
-                    text_auto='.2s',
-                    title="Total Sales by Category"
-                )
-                st.plotly_chart(fig_bar, use_container_width=True, key=f"bar_{time.time()}")
+                st.subheader("🏆 Top 5 Selling Products")
+                if not df_products.empty:
+                    fig_prod = px.bar(
+                        df_products, x='total_revenue', y='product_name', 
+                        orientation='h',
+                        color='total_revenue',
+                        text_auto='$.2s',
+                        title="Revenue by Product"
+                    )
+                    fig_prod.update_layout(yaxis={'categoryorder':'total ascending'})
+                    st.plotly_chart(fig_prod, use_container_width=True, key=f"prod_{time.time()}")
+                else:
+                    st.info("No data available")
                 
             with c2:
-                st.subheader("Sales Trend (Last Hour)")
-                if not df_trend.empty:
-                    fig_line = px.line(
-                        df_trend, x='window_start', y='total_sales', 
-                        color='category',
-                        title="Sales Over Time"
+                st.subheader("🏪 Best Performing Stores")
+                if not df_stores.empty:
+                    fig_store = px.bar(
+                        df_stores, x='store_name', y='total_revenue',
+                        color='total_revenue',
+                        text_auto='$.2s',
+                        title="Revenue by Store"
                     )
-                    st.plotly_chart(fig_line, use_container_width=True, key=f"line_{time.time()}")
+                    st.plotly_chart(fig_store, use_container_width=True, key=f"store_{time.time()}")
                 else:
-                    st.info("Waiting for trend data...")
+                    st.info("No data available")
 
-            st.dataframe(df_agg, use_container_width=True)
+            # Row 2: Trends & Peak Times
+            c3, c4 = st.columns(2)
+            
+            with c3:
+                st.subheader("⏰ Peak Sales Hours")
+                if not df_peak.empty:
+                    fig_peak = px.bar(
+                        df_peak, x='hour', y='total_revenue',
+                        title="Revenue by Hour of Day"
+                    )
+                    st.plotly_chart(fig_peak, use_container_width=True, key=f"peak_{time.time()}")
+                else:
+                    st.info("No data available")
+            
+            with c4:
+                st.subheader("📉 Real-Time Sales Trend")
+                if not df_recent.empty:
+                    fig_trend = px.line(
+                        df_recent, x='timestamp', y='amount', 
+                        color='category',
+                        title="Latest Transactions"
+                    )
+                    st.plotly_chart(fig_trend, use_container_width=True, key=f"trend_{time.time()}")
+                else:
+                    st.info("No data available")
             
             st.caption(f"Last updated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
             
-        time.sleep(2) # Refresh every 2 seconds
+        time.sleep(5) # Refresh every 5 seconds
         
     except Exception as e:
         st.error(f"Error connecting to database: {e}")

@@ -14,11 +14,16 @@ schema = StructType([
 
 def write_to_postgres(df, epoch_id):
     # JDBC URL for Postgres
-    # Note: 'postgres' is the service name in docker-compose
-    url = "jdbc:postgresql://postgres:5432/retail_db"
+    import os
+    db_host = os.getenv("DB_HOST", "postgres")
+    db_port = os.getenv("DB_PORT", "5432")
+    db_name = os.getenv("DB_NAME", "retail_db")
+    
+    url = f"jdbc:postgresql://{db_host}:{db_port}/{db_name}"
+    
     properties = {
-        "user": "retail_user",
-        "password": "retail_password",
+        "user": os.getenv("DB_USER", "retail_user"),
+        "password": os.getenv("DB_PASSWORD", "retail_password"),
         "driver": "org.postgresql.Driver"
     }
     
@@ -33,10 +38,16 @@ def main():
         .getOrCreate()
 
     # Read from Kafka
+    import os
+    
+    kafka_host = os.getenv("KAFKA_HOST", "kafka")
+    kafka_port = os.getenv("KAFKA_PORT", "29092")
+    kafka_topic = os.getenv("KAFKA_TOPIC", "transactions")
+    
     df = spark.readStream \
         .format("kafka") \
-        .option("kafka.bootstrap.servers", "kafka:29092") \
-        .option("subscribe", "transactions") \
+        .option("kafka.bootstrap.servers", f"{kafka_host}:{kafka_port}") \
+        .option("subscribe", kafka_topic) \
         .option("startingOffsets", "earliest") \
         .load()
 
