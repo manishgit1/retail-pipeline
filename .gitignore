@@ -1,0 +1,50 @@
+# Credentials & Secrets
+gcp_key.json
+*.pem
+.env
+secrets/
+
+# System & Logs
+logs/
+*.log
+.DS_Store
+worker.log
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+.pytest_cache/
+
+# Spark & Data
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoint/
+checkpoints/
+data/
+datasets/
+job_output*.log
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoint/
+checkpoints/
+data/
+datasets/
+job_output*.log
+spark/driver-*
+spark/app-*
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary Scripts
+debug_revenue.py
+debug_db.py
+fix_dashboard_view.py
+
+# Docker volume mounts (if local)
+postgres-db-volume/

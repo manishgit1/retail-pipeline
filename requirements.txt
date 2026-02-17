@@ -1,0 +1,6 @@
+apache-airflow-providers-postgres
+kafka-python
+faker
+psycopg2-binary
+delta-spark
+pyspark
