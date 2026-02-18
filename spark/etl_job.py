@@ -42,7 +42,15 @@ def main():
         kafka_ip = socket.gethostbyname(kafka_host)
         kafka_bootstrap_servers = f"{kafka_ip}:{kafka_port}"
     except Exception:
-        kafka_bootstrap_servers = f"{kafka_host}:{kafka_port}"
+        # Fallback to getent if socket resolution fails (common in some Docker environments)
+        try:
+             import subprocess
+             result = subprocess.check_output(["getent", "hosts", kafka_host]).decode().split()[0]
+             kafka_bootstrap_servers = f"{result}:{kafka_port}"
+             print(f"Resolved {kafka_host} to {result} using getent")
+        except Exception as e:
+             print(f"Failed to resolve {kafka_host}: {e}")
+             kafka_bootstrap_servers = f"{kafka_host}:{kafka_port}"
 
     kafka_topic = os.getenv("KAFKA_TOPIC", "transactions")
     
@@ -185,7 +193,8 @@ def main():
              # We don't raise here to allow Postgres write to continue if BQ fails (Dual Write Strategy)
              # Or should we fail? For Production Hardening, we usually want consistency.
              # Let's just print error for now as this is a migration validation.
-             pass
+             print(f"Failed to write {table_name} to BigQuery: {e}")
+             raise e
 
     def process_batch(batch_df, batch_id):
         print(f"Processing Batch ID: {batch_id} with {batch_df.count()} records")
@@ -249,6 +258,7 @@ def main():
         # Upsert Customer (Logic: Insert if not exists, do nothing if exists - Ref ID is unique)
         # Note: For strict Upsert we need to handle updates. Here we assume immutable dimension attributes for simplicity or SCD Type 1
         write_to_pg_upsert(dim_customer_source, "dim_customer", "customer_ref_id")
+        write_to_bigquery(dim_customer_source, "dim_customer")
         
         # 2. Dim Product
         dim_product_source = batch_df.select(
@@ -258,6 +268,7 @@ def main():
             col("unit_price")
         ).distinct()
         write_to_pg_upsert(dim_product_source, "dim_product", "product_ref_id")
+        write_to_bigquery(dim_product_source, "dim_product")
         
         # 3. Dim Store
         dim_store_source = batch_df.select(
@@ -266,6 +277,7 @@ def main():
             col("store_city").alias("city")
         ).distinct()
         write_to_pg_upsert(dim_store_source, "dim_store", "store_ref_id")
+        write_to_bigquery(dim_store_source, "dim_store")
         
         # 4. Dim Time
         dim_time_source = batch_df.select("timestamp").distinct() \
@@ -278,6 +290,7 @@ def main():
             .dropDuplicates(["time_id"]) \
             .select("time_id", "timestamp", "year", "month", "day", "hour", "day_of_week")
         write_to_pg_upsert(dim_time_source, "dim_time", "time_id")
+        write_to_bigquery(dim_time_source, "dim_time")
 
         # --- Lookup IDs for Fact Table ---
         # Since we just upserted, we can query the Dimension tables to get the generated Serial IDs.
@@ -348,14 +361,26 @@ def main():
             
             write_to_pg_upsert(fact_sales, "fact_sales", "transaction_ref_id")
             
-            # BigQuery Write (Denormalized? Or Normalized?)
-            # Usually BQ is denormalized. But request asked for schema.
-            # Let's keep it simple and write the fact table as is for now, or just skip if BQ schema is not updated.
-            # User wants BQ integration? "verify data in DB" usually implies Postgres for dashboard.
-            # "Write to PostgreSQL and BigQuery" was in the task plan.
-            # Validating BQ schema matches is tricky without DDL there.
-            # Let's try to write, if it fails we catch it.
-            # write_to_bigquery(fact_sales, "fact_sales") 
+            # BigQuery Transformation (Include Ref IDs for Joins)
+            fact_sales_bq = batch_df \
+                .join(cust_lookup, "customer_ref_id") \
+                .join(prod_lookup, "product_ref_id") \
+                .join(store_lookup, "store_ref_id") \
+                .withColumn("time_id", md5(col("timestamp").cast("string"))) \
+                .select(
+                    "transaction_ref_id",
+                    "customer_ref_id", # Needed for BQ Joins
+                    "product_ref_id",  # Needed for BQ Joins
+                    "store_ref_id",    # Needed for BQ Joins
+                    "time_id",
+                    "quantity",
+                    "amount",
+                    "discount",
+                    "ingestion_timestamp",
+                    "timestamp"
+                )
+            
+            write_to_bigquery(fact_sales_bq, "fact_sales") 
             
         except Exception as e:
              print(f"Error in batch processing: {e}")

@@ -1,6 +1,9 @@
-apache-airflow-providers-postgres
 kafka-python
-faker
+pandas
 psycopg2-binary
-delta-spark
-pyspark
+streamlit
+plotly
+google-cloud-bigquery
+python-dotenv
+db-dtypes
+faker

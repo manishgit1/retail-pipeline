@@ -37,6 +37,9 @@ def produce_from_csv():
                 
                 try:
                     row['amount'] = float(row['amount'])
+                    row['quantity'] = int(row['quantity'])
+                    row['unit_price'] = float(row['unit_price'])
+                    row['discount'] = float(row['discount'])
                 except ValueError:
                     pass # Keep as is or handle error
 

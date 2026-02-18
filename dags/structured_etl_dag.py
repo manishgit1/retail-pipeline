@@ -139,15 +139,21 @@ with DAG(
             },
             "clientSparkVersion": "3.5.0",
             "mainClass": "org.apache.spark.deploy.PythonRunner",
-            "environmentVariables": {},
+            "environmentVariables": {
+                "DB_USER": "retail_user",
+                "DB_PASSWORD": "retail_password",
+                "DB_NAME": "retail_db",
+                "DB_HOST": "postgres",
+                "DB_PORT": "5432",
+                "KAFKA_HOST": "kafka",
+                "KAFKA_PORT": "29092",
+                "KAFKA_TOPIC": "transactions",
+                "GCP_PROJECT_ID": "project-78ea2dea-b09c-43ce-84b",
+                "GCP_DATASET_ID": "retail_wh",
+                "GCP_TEMP_BUCKET": "dataproc-temp-us-central1-432553263056-local"
+            },
             "action": "CreateSubmissionRequest",
-            "appArgs": [app_resource, ""] # PythonRunner requires [script, pyfiles, args...] 
-            # Actually for REST API submitting python args:
-            # appResource is the python script.
-            # But the 'mainClass' for python is internal. 
-            # Spark Master REST API for Python apps is tricky. 
-            # The standard way is using 'spark-submit' which handles this translation.
-            # Sending 'mainClass': 'org.apache.spark.deploy.PythonRunner' and 'appArgs': [app_resource] usually works.
+            "appArgs": [app_resource, ""] 
         }
         
         print(f"Submitting to {url} with payload: {json.dumps(payload)}")
@@ -192,5 +198,87 @@ with DAG(
         python_callable=audit_end
     )
 
-    start_audit_task >> etl_task >> end_audit_task
+    # Submit Inventory Analytics Job
+    def submit_inventory_job(**context):
+        import requests
+        import json
+        import time
+        
+        url = "http://spark-master:6066/v1/submissions/create"
+        headers = {"Content-Type": "application/json"}
+        
+        # We need to make sure this file is available. 
+        # For now, we will assume we mount usage of etl_job.py pattern.
+        # But we need to copy inventory_job.py to a place reachable by Spark.
+        # The Current setup mounts ./spark to /opt/bitnami/spark/work.
+        # So we should put inventory_job.py in ./spark/inventory_job.py (local) which maps to /opt/bitnami/spark/work/inventory_job.py
+        
+        app_resource = "file:///opt/bitnami/spark/work/inventory_job.py"
+        
+        payload = {
+            "appResource": app_resource,
+            "sparkProperties": {
+                "spark.master": "local[*]",
+                "spark.app.name": "InventoryAnalytics",
+                "spark.submit.deployMode": "cluster",
+                "spark.jars.packages": "org.postgresql:postgresql:42.6.0,com.google.cloud.spark:spark-bigquery-with-dependencies_2.12:0.35.0",
+                "spark.driver.memory": "512m",
+                "spark.executor.memory": "512m",
+                "spark.cores.max": "1",
+                "spark.driver.extraJavaOptions": "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+                "spark.executor.extraJavaOptions": "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/sun.util.calendar=ALL-UNNAMED",
+                "spark.executor.extraClassPath": "/opt/bitnami/spark/.ivy2/jars/*"
+            },
+            "clientSparkVersion": "3.5.0",
+            "mainClass": "org.apache.spark.deploy.PythonRunner",
+            "environmentVariables": {
+                 "DB_USER": "retail_user",
+                 "DB_PASSWORD": "retail_password",
+                 "DB_NAME": "retail_db",
+                 "DB_HOST": "postgres",
+                 "DB_PORT": "5432",
+                 "GCP_PROJECT_ID": "project-78ea2dea-b09c-43ce-84b",
+                 "GCP_DATASET_ID": "retail_wh",
+                 "GCP_TEMP_BUCKET": "dataproc-temp-us-central1-432553263056-local"
+            },
+            "action": "CreateSubmissionRequest",
+            "appArgs": [app_resource, ""] 
+        }
+        
+        print(f"Submitting to {url} with payload: {json.dumps(payload)}")
+        response = requests.post(url, headers=headers, data=json.dumps(payload))
+        
+        if response.status_code != 200:
+            raise Exception(f"Submission failed: {response.text}")
+            
+        res_json = response.json()
+        print(f"Response: {res_json}")
+        
+        if not res_json.get("success"):
+             raise Exception(f"Submission not successful: {res_json}")
+             
+        submission_id = res_json["submissionId"]
+        print(f"Job submitted. ID: {submission_id}")
+        
+        # Poll
+        status_url = f"http://spark-master:6066/v1/submissions/status/{submission_id}"
+        while True:
+            time.sleep(10)
+            status_res = requests.get(status_url)
+            status_data = status_res.json()
+            driver_state = status_data.get("driverState")
+            print(f"Status: {driver_state}")
+            
+            if driver_state in ["FINISHED"]:
+                print("Job finished successfully.")
+                break
+            elif driver_state in ["FAILED", "ERROR", "KILLED", "UNKNOWN"]:
+                raise Exception(f"Job failed with state: {driver_state}. Message: {status_data.get('message')}")
+
+    inventory_task = PythonOperator(
+        task_id='inventory_start_job',
+        python_callable=submit_inventory_job
+    )
+
+    start_audit_task >> etl_task >> inventory_task >> end_audit_task
 

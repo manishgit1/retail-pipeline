@@ -1,21 +1,43 @@
 import streamlit as st
 import pandas as pd
-import psycopg2
+from google.cloud import bigquery
 import time
 import plotly.express as px
 from datetime import datetime
 import os
+from dotenv import load_dotenv
 
-# Database Connection
-def get_db_connection():
-    conn = psycopg2.connect(
-        host="localhost",
-        port="5434", # External port mapped to 5432
-        database="retail_db",
-        user="retail_user",
-        password="retail_password"
-    )
-    return conn
+# Load environment variables
+load_dotenv()
+
+# Configuration from Env
+PROJECT_ID = os.getenv("GCP_PROJECT_ID", "project-78ea2dea-b09c-43ce-84b")
+DATASET_ID = os.getenv("GCP_DATASET_ID", "retail_wh")
+
+from google.oauth2 import service_account
+import json
+
+# BigQuery Connection
+def get_bq_client():
+    # 1. Try Authentication via Streamlit Secrets (Best for Cloud)
+    if "gcp_service_account" in st.secrets:
+        try:
+            # st.secrets returns a native dict for the nested JSON key
+            service_account_info = st.secrets["gcp_service_account"]
+            credentials = service_account.Credentials.from_service_account_info(service_account_info)
+            return bigquery.Client(credentials=credentials, project=PROJECT_ID)
+        except Exception as e:
+            st.error(f"Failed to load credentials from Streamlit secrets: {e}")
+    
+    # 2. Try Standard Environment Variable (Local/Docker)
+    if "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ:
+        # Try to find it in current directory
+        local_key_path = os.path.join(os.getcwd(), "gcp_key.json")
+        if os.path.exists(local_key_path):
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = local_key_path
+    
+    # If Env var is set, Client() will pick it up automatically
+    return bigquery.Client(project=PROJECT_ID)
 
 st.set_page_config(
     page_title="Strategic Retail Analytics",
@@ -23,7 +45,7 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("📈 Strategic Retail Analytics Dashboard")
+st.title("📈 Strategic Retail Analytics Dashboard (BigQuery)")
 st.markdown("Real-time insights for executive decision making.")
 
 # Auto-refresh
@@ -31,32 +53,71 @@ placeholder = st.empty()
 
 while True:
     try:
-        conn = get_db_connection()
+        client = get_bq_client()
         
         # 1. KPI Metrics
         # Total Revenue Trend (Today)
-        df_daily = pd.read_sql("SELECT total_revenue FROM view_daily_revenue LIMIT 1", conn)
-        total_revenue_today = df_daily['total_revenue'].iloc[0] if not df_daily.empty else 0.0
+        # Assuming timestamp is in UTC in BQ, we verify vs Current Date
+        query_daily = f"""
+            SELECT SUM(amount) as total_revenue 
+            FROM `{PROJECT_ID}.{DATASET_ID}.fact_sales` 
+            WHERE DATE(timestamp) = CURRENT_DATE()
+        """
+        df_daily = client.query(query_daily).to_dataframe()
+        # Handle None or NaN
+        total_revenue_val = df_daily['total_revenue'].iloc[0] if not df_daily.empty else 0.0
+        if pd.isna(total_revenue_val):
+            total_revenue_today = 0.0
+        else:
+            total_revenue_today = total_revenue_val
         
         # 2. Top Products
-        df_products = pd.read_sql("SELECT * FROM view_top_products LIMIT 5", conn)
+        query_products = f"""
+            SELECT p.name as product_name, SUM(f.amount) as total_revenue, SUM(f.quantity) as total_quantity
+            FROM `{PROJECT_ID}.{DATASET_ID}.fact_sales` f
+            JOIN `{PROJECT_ID}.{DATASET_ID}.dim_product` p ON f.product_ref_id = p.product_ref_id
+            GROUP BY 1
+            ORDER BY 2 DESC
+            LIMIT 5
+        """
+        df_products = client.query(query_products).to_dataframe()
         
         # 3. Best Stores
-        df_stores = pd.read_sql("SELECT * FROM view_top_stores LIMIT 5", conn)
+        query_stores = f"""
+            SELECT s.name as store_name, SUM(f.amount) as total_revenue, COUNT(f.transaction_ref_id) as transaction_count
+            FROM `{PROJECT_ID}.{DATASET_ID}.fact_sales` f
+            JOIN `{PROJECT_ID}.{DATASET_ID}.dim_store` s ON f.store_ref_id = s.store_ref_id
+            GROUP BY 1
+            ORDER BY 2 DESC
+            LIMIT 5
+        """
+        df_stores = client.query(query_stores).to_dataframe()
         
         # 4. Peak Hours
-        df_peak = pd.read_sql("SELECT * FROM view_peak_hours", conn)
+        query_peak = f"""
+            SELECT EXTRACT(HOUR FROM timestamp) as hour, SUM(amount) as total_revenue, COUNT(transaction_ref_id) as transaction_count
+            FROM `{PROJECT_ID}.{DATASET_ID}.fact_sales`
+            GROUP BY 1
+            ORDER BY 2 DESC
+        """
+        df_peak = client.query(query_peak).to_dataframe()
         
         # 5. Recent Sales for Trend Line
-        df_recent = pd.read_sql("SELECT * FROM view_recent_sales", conn)
+        query_recent = f"""
+            SELECT f.timestamp, p.category, f.amount
+            FROM `{PROJECT_ID}.{DATASET_ID}.fact_sales` f
+            JOIN `{PROJECT_ID}.{DATASET_ID}.dim_product` p ON f.product_ref_id = p.product_ref_id
+            ORDER BY f.timestamp DESC
+            LIMIT 100
+        """
+        df_recent = client.query(query_recent).to_dataframe()
         
-        conn.close()
         
         with placeholder.container():
             # Metrics Row
             kpi1, kpi2, kpi3 = st.columns(3)
             kpi1.metric(
-                label="Total Revenue (All Time)",
+                label="Total Revenue (Today)",
                 value=f"${total_revenue_today:,.2f}"
             )
             kpi2.metric(
@@ -125,10 +186,10 @@ while True:
                 else:
                     st.info("No data available")
             
-            st.caption(f"Last updated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+            st.caption(f"Last updated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} (Source: BigQuery)")
             
         time.sleep(5) # Refresh every 5 seconds
         
     except Exception as e:
-        st.error(f"Error connecting to database: {e}")
+        placeholder.error(f"Error connecting to BigQuery: {e}")
         time.sleep(5)
